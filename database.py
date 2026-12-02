@@ -29,13 +29,15 @@ def init_db():
     try:
         conn = get_db_connection()
         with conn.cursor() as cursor:
-            # 1. 회원 정보 테이블
+            # 1. 서버별 회원 정보 테이블 (guild_id + user_id 복합 PK)
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS members (
-                    user_id VARCHAR(255) PRIMARY KEY,
+                    guild_id BIGINT NOT NULL,
+                    user_id VARCHAR(255) NOT NULL,
                     riot_id VARCHAR(255) NOT NULL,
                     tier VARCHAR(50) NOT NULL,
-                    score INT NOT NULL
+                    score INT NOT NULL,
+                    PRIMARY KEY (guild_id, user_id)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
             """)
             
@@ -55,15 +57,17 @@ def init_db():
     except Exception as e:
         print(f"❌ 데이터베이스 초기화 실패: {e}")
 
-# --- [회원 관련 함수] ---
 
-def load_members():
-    """DB에서 모든 등록된 유저 정보를 불러와 딕셔너리 형태로 반환합니다."""
+def load_members(guild_id: int):
+    """특정 서버(guild_id)에 등록된 유저 정보를 불러와 딕셔너리 형태로 반환합니다."""
     members = {}
     try:
         conn = get_db_connection()
         with conn.cursor() as cursor:
-            cursor.execute("SELECT user_id, riot_id, tier, score FROM members")
+            cursor.execute(
+                "SELECT user_id, riot_id, tier, score FROM members WHERE guild_id = %s",
+                (guild_id,)
+            )
             rows = cursor.fetchall()
             for row in rows:
                 members[str(row['user_id'])] = {
@@ -76,29 +80,34 @@ def load_members():
         print(f"⚠️ 회원 목록 불러오기 실패: {e}")
     return members
 
-def add_or_update_member(user_id: str, riot_id: str, tier: str):
-    """유저 정보를 등록 또는 수정하고 해당 티어의 점수를 반환합니다."""
+
+def add_or_update_member(guild_id: int, user_id: str, riot_id: str, tier: str):
+    """특정 서버의 유저 정보를 등록 또는 수정하고 해당 티어의 점수를 반환합니다."""
     score = TIER_SCORES.get(tier, 0)
     try:
         conn = get_db_connection()
         with conn.cursor() as cursor:
             cursor.execute("""
-                INSERT INTO members (user_id, riot_id, tier, score)
-                VALUES (%s, %s, %s, %s)
+                INSERT INTO members (guild_id, user_id, riot_id, tier, score)
+                VALUES (%s, %s, %s, %s, %s)
                 ON DUPLICATE KEY UPDATE riot_id = %s, tier = %s, score = %s
-            """, (user_id, riot_id, tier, score, riot_id, tier, score))
+            """, (guild_id, user_id, riot_id, tier, score, riot_id, tier, score))
         conn.commit()
         conn.close()
     except Exception as e:
         print(f"⚠️ 회원 등록/수정 실패: {e}")
     return score
 
-def delete_member(user_id: str) -> bool:
-    """유저 정보를 DB에서 삭제합니다. 성공 시 True 반환"""
+
+def delete_member(guild_id: int, user_id: str) -> bool:
+    """특정 서버의 유저 정보를 DB에서 삭제합니다. 성공 시 True 반환"""
     try:
         conn = get_db_connection()
         with conn.cursor() as cursor:
-            cursor.execute("DELETE FROM members WHERE user_id = %s", (user_id,))
+            cursor.execute(
+                "DELETE FROM members WHERE guild_id = %s AND user_id = %s",
+                (guild_id, user_id)
+            )
             affected_rows = cursor.rowcount
         conn.commit()
         conn.close()
@@ -106,6 +115,9 @@ def delete_member(user_id: str) -> bool:
     except Exception as e:
         print(f"⚠️ 회원 삭제 실패: {e}")
         return False
+
+
+
 
 # --- [서버 채널 설정 관련 DB 함수] ---
 
