@@ -167,6 +167,8 @@ class MatchManageCog(commands.Cog):
             return
 
         match_data = self.active_matches[payload.message_id]
+        if payload.guild_id is None:
+            return
         guild = self.bot.get_guild(payload.guild_id)
         if not guild:
             return
@@ -175,7 +177,7 @@ class MatchManageCog(commands.Cog):
             return
 
         user_id = str(member.id)
-        members = load_members()
+        members = load_members(payload.guild_id)
         output_channel = self.get_target_output_channel(payload.guild_id, match_data["channel"])
 
         async with match_data["lock"]:
@@ -209,7 +211,7 @@ class MatchManageCog(commands.Cog):
 
     # --- [슬래시 커맨드: /교체] ---
     @app_commands.command(
-        name="교체", 
+        name="교체",
         description="현재 진행 중인 내전의 유저/용병을 신규 유저로 교체하고 밸런스를 재계산합니다."
     )
     @app_commands.describe(
@@ -218,30 +220,36 @@ class MatchManageCog(commands.Cog):
         용병이름="디스코드에 없는 용병일 경우 이름 직접 입력 (신규유저 선택 시 생략)"
     )
     async def replace_participant(
-        self, 
-        interaction: discord.Interaction, 
-        기존유저: str, 
-        신규유저: discord.User = None, 
+        self,
+        interaction: discord.Interaction,
+        기존유저: str,
+        신규유저: discord.User = None,
         용병이름: str = None
     ):
         guild_id = interaction.guild_id
-        
-        # 1. 신규 유저 정보 검증
-        if not 신규유저 and not 용병이름:
+        if guild_id is None:
             await interaction.response.send_message(
-                "❌ `신규유저`(@유저 지목) 또는 `용병이름`(텍스트 입력) 중 하나는 반드시 입력해야 합니다.", 
+                "❌ 서버 내에서만 사용할 수 있는 명령어입니다.",
                 ephemeral=True
             )
             return
 
-        members = load_members()
+        # 1. 신규 유저 정보 검증
+        if not 신규유저 and not 용병이름:
+            await interaction.response.send_message(
+                "❌ `신규유저`(@유저 지목) 또는 `용병이름`(텍스트 입력) 중 하나는 반드시 입력해야 합니다.",
+                ephemeral=True
+            )
+            return
+
+        members = load_members(guild_id)
         new_player_data = None
 
         if 신규유저:
             new_id = str(신규유저.id)
             if new_id not in members:
                 await interaction.response.send_message(
-                    f"❌ <@{new_id}> 님은 DB에 등록되어 있지 않습니다. 먼저 `/등록`을 진행해 주세요.", 
+                    f"❌ <@{new_id}> 님은 DB에 등록되어 있지 않습니다. 먼저 `/등록`을 진행해 주세요.",
                     ephemeral=True
                 )
                 return
@@ -257,7 +265,7 @@ class MatchManageCog(commands.Cog):
             guest_id = f"guest_{용병이름}"
             if guest_id not in members:
                 await interaction.response.send_message(
-                    f"❌ 용병 '{용병이름}' 정보가 DB에 없습니다. 먼저 `/대리등록`으로 등록해 주세요.", 
+                    f"❌ 용병 '{용병이름}' 정보가 DB에 없습니다. 먼저 `/대리등록`으로 등록해 주세요.",
                     ephemeral=True
                 )
                 return
@@ -294,7 +302,7 @@ class MatchManageCog(commands.Cog):
 
         if found_idx == -1:
             await interaction.response.send_message(
-                f"❌ 현재 참가 명단에서 '{기존유저}' 유저를 찾을 수 없습니다.", 
+                f"❌ 현재 참가 명단에서 '{기존유저}' 유저를 찾을 수 없습니다.",
                 ephemeral=True
             )
             return
