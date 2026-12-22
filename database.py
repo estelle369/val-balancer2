@@ -1,31 +1,39 @@
 import os
+import ssl
 import pymysql
 from dotenv import load_dotenv
 from config import TIER_SCORES
 
-load_dotenv()
+load_dotenv(override=True)
 
 # --- [DB 연결 설정] ---
 DB_HOST = os.getenv("DB_HOST")
 DB_USER = os.getenv("DB_USER")
 DB_PASSWORD = os.getenv("DB_PASSWORD")
-DB_NAME = os.getenv("DB_NAME")
+DB_NAME = os.getenv("DB_NAME", "test")
 DB_PORT = int(os.getenv("DB_PORT", 4000))
-DB_SSL = os.getenv("DB_SSL", "true").lower() in ("1", "true", "yes", "on")
+DB_SSL = os.getenv("DB_SSL", "true").strip().lower() in ("1", "true", "yes", "on")
 
 
 def _build_ssl_config():
     """TiDB Cloud 등 SSL 필수 DB용 PyMySQL SSL 설정을 반환합니다."""
     if not DB_SSL:
         return None
-    ca_path = os.getenv("DB_SSL_CA")
-    if ca_path:
+    ca_path = (os.getenv("DB_SSL_CA") or "").strip()
+    if ca_path and os.path.exists(ca_path):
         return {"ca": ca_path}
-    return {"ssl": {}}
+    # PyMySQL SSL 활성화 (CA 미지정 시 빈 dict 또는 기본 SSLContext 사용)
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    return ctx
 
 
 def get_db_connection():
     """TiDB / MySQL 호환 데이터베이스 연결 객체를 반환합니다."""
+    if not DB_HOST or not DB_USER or not DB_NAME:
+        raise ValueError("DB_HOST, DB_USER, DB_NAME 환경변수를 확인해 주세요.")
+
     connect_kwargs = {
         "host": DB_HOST,
         "user": DB_USER,
@@ -66,7 +74,6 @@ def init_db():
     try:
         conn = get_db_connection()
         with conn.cursor() as cursor:
-            # 1. 서버별 회원 정보 테이블 (guild_id + user_id 복합 PK)
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS members (
                     guild_id BIGINT NOT NULL,
@@ -78,7 +85,6 @@ def init_db():
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
             """)
 
-            # 2. 서버별 채널 설정 테이블 (모집, 결과, A팀, B팀)
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS guild_settings (
                     guild_id BIGINT PRIMARY KEY,
@@ -91,6 +97,8 @@ def init_db():
         conn.commit()
         print("✅ 데이터베이스(members, guild_settings 테이블) 초기화 완료!")
     except Exception as e:
+        if conn is not None:
+            conn.rollback()
         print(f"❌ 데이터베이스 초기화 실패: {e}")
     finally:
         if conn is not None:
